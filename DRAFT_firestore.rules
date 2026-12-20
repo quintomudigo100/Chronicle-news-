@@ -1,0 +1,420 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Hardened Global Helpers
+    // ------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isSignedIn() && request.auth.token.email == 'mudigoomondi@gmail.com';
+    }
+
+    function staffPath(uid) {
+      return /databases/$(database)/documents/staff_profiles/$(uid);
+    }
+
+    function hasStaffProfile() {
+      return isSignedIn() && exists(staffPath(request.auth.uid));
+    }
+
+    function staffData() {
+      return get(staffPath(request.auth.uid)).data;
+    }
+
+    function isApprovedStaff() {
+      return isBootstrappedAdminEmail() || (hasStaffProfile() && staffData().status == 'approved');
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdminEmail() || (hasStaffProfile() && staffData().status == 'approved' && staffData().role == 'super_admin');
+    }
+
+    function isEditorOrAdmin() {
+      return isSuperAdmin() || (hasStaffProfile() && staffData().status == 'approved' && staffData().role == 'editor');
+    }
+
+    function isAiManagerOrAdmin() {
+      return isSuperAdmin() || (hasStaffProfile() && staffData().status == 'approved' && staffData().role == 'ai_manager');
+    }
+
+    function isWriterRole() {
+      return isEditorOrAdmin() || (hasStaffProfile() && staffData().status == 'approved' && staffData().role == 'journalist');
+    }
+
+    function isValidBoundedList(val, maxLen) {
+      return val is list && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalMap(data, key) {
+      return !(key in data) || (data[key] is map && data[key].size() <= 40);
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidPublicArticle(data) {
+      return data.keys().hasAll([
+          'id', 'slug', 'title', 'deck', 'content', 'industry',
+          'authorName', 'isBreaking', 'isTrending', 'readingTimeMinutes',
+          'views', 'publishedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'deck', 'content', 'featuredImage',
+          'imageCaption', 'imageAlt', 'industry', 'secondaryIndustries',
+          'authorName', 'authorTitle', 'isBreaking', 'isTrending',
+          'readingTimeMinutes', 'keywords', 'citations', 'seo',
+          'views', 'publishedAt', 'updatedAt', 'translations'
+        ])
+        && isValidId(data.id)
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 140 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 220
+        && data.deck is string && data.deck.size() >= 4 && data.deck.size() <= 600
+        && data.content is string && data.content.size() >= 10 && data.content.size() <= 40000
+        && isOptionalString(data, 'featuredImage', 400)
+        && isOptionalString(data, 'imageCaption', 300)
+        && isOptionalString(data, 'imageAlt', 300)
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 60
+        && (!('secondaryIndustries' in data) || isValidBoundedList(data.secondaryIndustries, 6))
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 100
+        && isOptionalString(data, 'authorTitle', 100)
+        && data.isBreaking is bool
+        && data.isTrending is bool
+        && data.readingTimeMinutes is number && data.readingTimeMinutes >= 1 && data.readingTimeMinutes <= 120
+        && (!('keywords' in data) || isValidBoundedList(data.keywords, 20))
+        && (!('citations' in data) || isValidBoundedList(data.citations, 30))
+        && isOptionalMap(data, 'seo')
+        && data.views is number && data.views >= 0
+        && data.publishedAt is string && data.publishedAt.size() <= 64
+        && data.updatedAt is timestamp
+        && isOptionalMap(data, 'translations');
+    }
+
+    function isValidDraftArticle(data) {
+      return data.keys().hasAll([
+          'id', 'slug', 'title', 'industry', 'authorId', 'authorName',
+          'status', 'priority', 'isBreaking', 'isTrending',
+          'readingTimeMinutes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'deck', 'content', 'featuredImage',
+          'imageCaption', 'imageAlt', 'industry', 'secondaryIndustries',
+          'authorId', 'authorName', 'authorTitle', 'status', 'priority',
+          'isBreaking', 'isTrending', 'readingTimeMinutes', 'keywords',
+          'backgroundInfo', 'referenceSources', 'citations', 'backgroundContext',
+          'structure', 'seo', 'editingReview', 'factCheck', 'compliance',
+          'imageDirection', 'translations', 'publishChannels', 'views',
+          'publishedAt', 'scheduledFor', 'createdAt', 'updatedAt', 'pipelineJobId'
+        ])
+        && isValidId(data.id)
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 140 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 220
+        && isOptionalString(data, 'deck', 600)
+        && isOptionalString(data, 'content', 40000)
+        && isOptionalString(data, 'featuredImage', 400)
+        && isOptionalString(data, 'imageCaption', 300)
+        && isOptionalString(data, 'imageAlt', 300)
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 60
+        && (!('secondaryIndustries' in data) || isValidBoundedList(data.secondaryIndustries, 6))
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 100
+        && isOptionalString(data, 'authorTitle', 100)
+        && data.status in ['draft', 'in_pipeline', 'in_review', 'scheduled', 'published', 'rejected']
+        && data.priority in ['urgent', 'high', 'normal', 'low']
+        && data.isBreaking is bool
+        && data.isTrending is bool
+        && data.readingTimeMinutes is number && data.readingTimeMinutes >= 1 && data.readingTimeMinutes <= 120
+        && (!('keywords' in data) || isValidBoundedList(data.keywords, 20))
+        && isOptionalString(data, 'backgroundInfo', 4000)
+        && (!('referenceSources' in data) || isValidBoundedList(data.referenceSources, 20))
+        && (!('citations' in data) || isValidBoundedList(data.citations, 30))
+        && isOptionalString(data, 'backgroundContext', 4000)
+        && isOptionalMap(data, 'structure')
+        && isOptionalMap(data, 'seo')
+        && isOptionalMap(data, 'editingReview')
+        && isOptionalMap(data, 'factCheck')
+        && isOptionalMap(data, 'compliance')
+        && isOptionalMap(data, 'imageDirection')
+        && isOptionalMap(data, 'translations')
+        && isOptionalMap(data, 'publishChannels')
+        && (!('views' in data) || (data.views is number && data.views >= 0))
+        && isOptionalString(data, 'publishedAt', 64)
+        && isOptionalString(data, 'scheduledFor', 64)
+        && isOptionalString(data, 'pipelineJobId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'name', 'title', 'role', 'status',
+          'twoFactorEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'name', 'title', 'role', 'status',
+          'twoFactorEnabled', 'createdAt', 'updatedAt', 'lastLoginAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.role in ['super_admin', 'editor', 'journalist', 'ai_manager']
+        && data.status in ['pending', 'approved', 'rejected', 'suspended']
+        && data.twoFactorEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isOptionalString(data, 'lastLoginAt', 64);
+    }
+
+    function isValidPipelineJob(data) {
+      return data.keys().hasAll([
+          'id', 'articleId', 'headline', 'requestedBy', 'requestedByName',
+          'status', 'priority', 'steps', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'articleId', 'headline', 'industryPreference', 'priority',
+          'requestedBy', 'requestedByName', 'status', 'error', 'steps',
+          'createdAt', 'updatedAt', 'completedAt'
+        ])
+        && isValidId(data.id)
+        && data.articleId is string && data.articleId.size() >= 1 && data.articleId.size() <= 128
+        && data.headline is string && data.headline.size() >= 4 && data.headline.size() <= 220
+        && isOptionalString(data, 'industryPreference', 60)
+        && data.priority in ['urgent', 'high', 'normal', 'low']
+        && data.requestedBy is string && data.requestedBy.size() >= 1 && data.requestedBy.size() <= 128
+        && data.requestedByName is string && data.requestedByName.size() >= 2 && data.requestedByName.size() <= 100
+        && data.status in ['queued', 'running', 'completed', 'failed']
+        && isOptionalString(data, 'error', 1000)
+        && isValidBoundedList(data.steps, 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isOptionalString(data, 'completedAt', 64);
+    }
+
+    function isValidMemoryEntry(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'content', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'type', 'title', 'content', 'tags', 'updatedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.type in ['short_term', 'long_term', 'semantic', 'vector_note', 'knowledge_graph', 'journalist_preference', 'editorial_style']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.content is string && data.content.size() >= 8 && data.content.size() <= 2000
+        && (!('tags' in data) || isValidBoundedList(data.tags, 15))
+        && data.updatedBy is string && data.updatedBy.size() >= 2 && data.updatedBy.size() <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'resource', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'resource', 'details', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorEmail is string && data.actorEmail.size() <= 160
+        && data.actorRole is string && data.actorRole.size() <= 40
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.resource is string && data.resource.size() >= 2 && data.resource.size() <= 140
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // 1. Public Published Articles (Readable by everyone, writable by Editors/Admins)
+    // ------------------------------------------------------------------
+    match /public_articles/{articleId} {
+      allow get: if isValidId(articleId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(articleId)
+        && isValidPublicArticle(incoming())
+        && incoming().updatedAt == request.time
+        && isEditorOrAdmin();
+      allow update: if isSignedIn()
+        && isValidId(articleId)
+        && isValidPublicArticle(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && isEditorOrAdmin();
+      allow delete: if isSignedIn() && isValidId(articleId) && isEditorOrAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Private Newsroom Drafts & Master Editorial Records
+    // ------------------------------------------------------------------
+    match /draft_articles/{articleId} {
+      allow get: if isSignedIn() && isValidId(articleId) && isApprovedStaff();
+      allow list: if isSignedIn() && isApprovedStaff();
+      allow create: if isSignedIn()
+        && isValidId(articleId)
+        && isValidDraftArticle(incoming())
+        && (isSuperAdmin() || incoming().authorId == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWriterRole();
+      allow update: if isSignedIn()
+        && isValidId(articleId)
+        && isValidDraftArticle(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().authorId == existing().authorId
+        && incoming().updatedAt == request.time
+        && (
+          isEditorOrAdmin() ||
+          (
+            isWriterRole()
+            && existing().authorId == request.auth.uid
+            && existing().status != 'published'
+            && incoming().status in ['draft', 'in_pipeline', 'in_review']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'deck', 'content', 'industry', 'secondaryIndustries',
+              'keywords', 'status', 'featuredImage', 'imageCaption', 'imageAlt',
+              'editingReview', 'factCheck', 'compliance', 'seo', 'imageDirection',
+              'citations', 'backgroundContext', 'structure', 'translations',
+              'readingTimeMinutes', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(articleId)
+        && (isEditorOrAdmin() || (isWriterRole() && existing().authorId == request.auth.uid));
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Private Staff Profiles (PII Isolated, Zero Self-Escalation)
+    // ------------------------------------------------------------------
+    match /staff_profiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSignedIn() && isSuperAdmin();
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidStaffProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdminEmail() && incoming().role == 'super_admin' && incoming().status == 'approved') ||
+          (incoming().role == 'journalist' && incoming().status == 'pending')
+        );
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidStaffProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'title', 'lastLoginAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(uid) && isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // 4. AI Pipeline Jobs (Real-time Monitor Telemetry)
+    // ------------------------------------------------------------------
+    match /pipeline_jobs/{jobId} {
+      allow get: if isSignedIn() && isValidId(jobId) && isApprovedStaff();
+      allow list: if isSignedIn() && isApprovedStaff();
+      allow create: if isSignedIn()
+        && isValidId(jobId)
+        && isValidPipelineJob(incoming())
+        && (isSuperAdmin() || incoming().requestedBy == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWriterRole();
+      allow update: if isSignedIn()
+        && isValidId(jobId)
+        && isValidPipelineJob(incoming())
+        && incoming().id == existing().id
+        && incoming().requestedBy == existing().requestedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isEditorOrAdmin() || isAiManagerOrAdmin() || existing().requestedBy == request.auth.uid);
+      allow delete: if isSignedIn() && isValidId(jobId) && isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // 5. AI Newsroom Memory Rules
+    // ------------------------------------------------------------------
+    match /ai_memory/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && isApprovedStaff();
+      allow list: if isSignedIn() && isApprovedStaff();
+      allow create: if isSignedIn()
+        && isValidId(entryId)
+        && isValidMemoryEntry(incoming())
+        && incoming().updatedAt == request.time
+        && (isEditorOrAdmin() || isAiManagerOrAdmin());
+      allow update: if isSignedIn()
+        && isValidId(entryId)
+        && isValidMemoryEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (isEditorOrAdmin() || isAiManagerOrAdmin());
+      allow delete: if isSignedIn() && isValidId(entryId) && isAiManagerOrAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // 6. Immutable Audit Logs (Append-Only)
+    // ------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isAiManagerOrAdmin();
+      allow list: if isSignedIn() && isAiManagerOrAdmin();
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isApprovedStaff();
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 7. Seeding Sentinel
+    // ------------------------------------------------------------------
+    match /meta/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && isApprovedStaff();
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && incoming().keys().hasAll(['seeded', 'seededBy', 'seededAt'])
+        && incoming().keys().hasOnly(['seeded', 'seededBy', 'seededAt'])
+        && incoming().seeded is bool
+        && incoming().seededBy == request.auth.uid
+        && incoming().seededAt == request.time
+        && isSuperAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

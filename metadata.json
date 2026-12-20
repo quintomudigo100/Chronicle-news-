@@ -1,0 +1,6 @@
+{
+  "name": "ChronicleAI News Network",
+  "description": "Autonomous multi-agent AI newsroom and public broadsheet journalism platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
